@@ -15,6 +15,16 @@ public sealed class CompanyProfileTests : IDisposable
         => new InvoiceBuilder().WithBuyer(buyer).Build() with { InvoiceType = InvoiceKinds.Purchase };
 
     [Fact]
+    public void OnlyLaVietRefusesMisaTaxRounding()
+    {
+        var store = new CompanyProfileStore(temp.Combine("data"));
+
+        Assert.False(CompanyProfileStore.AcceptsTaxRounding(store.Companies.Single(company => company.Id == CompanyProfileStore.LaVietId)));
+        Assert.True(CompanyProfileStore.AcceptsTaxRounding(store.Companies.Single(company => company.Id == CompanyProfileStore.LocThuyId)));
+        Assert.True(CompanyProfileStore.AcceptsTaxRounding(null));
+    }
+
+    [Fact]
     public void LaVietAndLocThuyAreSeparateCompaniesEachStartingFromTheEarlierData()
     {
         var root = temp.Combine("MisaManager");

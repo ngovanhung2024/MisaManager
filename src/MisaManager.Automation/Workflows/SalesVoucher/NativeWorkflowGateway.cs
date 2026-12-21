@@ -131,6 +131,8 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
     public ItemGroupStore? ItemGroups { get; set; }
     /// <summary>Companies and the selected one: its rules (fuel-only purchases) apply, another company's invoice stops before input.</summary>
     public CompanyProfileStore? Companies { get; set; }
+    // The selected company's answer to MISA's tax-difference prompt (Lá Việt: always "Không").
+    private bool AcceptTaxRounding => CompanyProfileStore.AcceptsTaxRounding(Companies?.Active);
     /// <summary>Dừng ngay; shared with <see cref="WorkflowRunner.StopSignal"/>.</summary>
     public WorkflowStopSignal? StopSignal { get; set; }
     /// <summary>Menu "Tự thêm mã hàng mới": off means a line without a catalog code stops the invoice before any input.</summary>
@@ -1371,7 +1373,7 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
 
     /// <summary>
     /// Cất can raise MISA's MST-status warning ("Có", keep saving), its tax-difference prompt ("Có" for up to 2 đồng, else
-    /// "Không") and then its duplicate-number prompt (answered "No"). Polls until <paramref name="waitMilliseconds"/> passes
+    /// "Không"; Lá Việt always "Không") and then its duplicate-number prompt (answered "No"). Polls until <paramref name="waitMilliseconds"/> passes
     /// without a prompt.
     /// </summary>
     private async Task<(bool TaxAnswered, string? Duplicate, bool AnyAnswered)> AnswerSavePromptsAsync(nint editorHandle,
@@ -1394,7 +1396,7 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
                 Trace.TraceInformation("Cost item prompt answered Có: " + costItem.Text);
                 deadline = Math.Max(deadline, Stopwatch.GetTimestamp() + Stopwatch.Frequency * 800 / 1000);
             }
-            if (await input.AnswerTaxRoundingPromptAsync(editorHandle, token) is { } tax)
+            if (await input.AnswerTaxRoundingPromptAsync(editorHandle, AcceptTaxRounding, token) is { } tax)
             {
                 taxAnswered = true;
                 Trace.TraceInformation($"Tax difference prompt answered {(tax.Accepted ? "Có" : "Không")}: " + tax.Text);
@@ -1426,7 +1428,7 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
     {
         var window = BindTarget(context, activate: false);
         if (afterSave) await input.AnswerTaxpayerStatusPromptAsync(editorHandle, token);
-        if (afterSave && await input.AnswerTaxRoundingPromptAsync(editorHandle, token) is not null) taxPromptAnswered = true;
+        if (afterSave && await input.AnswerTaxRoundingPromptAsync(editorHandle, AcceptTaxRounding, token) is not null) taxPromptAnswered = true;
         // R20 closes the editor itself only after a successful Save; an unsaved editor never closes silently.
         if (!await EditorExistsAsync(window, token))
         {
@@ -1441,7 +1443,7 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
             {
                 // A late tax-difference or MST-status prompt keeps Cất enabled until it is answered.
                 if (afterSave && await input.AnswerTaxpayerStatusPromptAsync(editorHandle, token) is not null) return false;
-                if (afterSave && await input.AnswerTaxRoundingPromptAsync(editorHandle, token) is not null)
+                if (afterSave && await input.AnswerTaxRoundingPromptAsync(editorHandle, AcceptTaxRounding, token) is not null)
                 {
                     taxPromptAnswered = true;
                     return false;

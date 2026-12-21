@@ -198,6 +198,38 @@ public sealed class PurchaseInvoiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ReferenceDataCodesPurchasesAndMarksInvoicesItDoesNotHold()
+    {
+        var zip = Zip(("a.html", Fertilizer("27", 7, 1)), ("b.html", Fertilizer("28", 8, 1)), ("c.html", Fertilizer("29", 9, 3)));
+        var imported = await ImportArchive(zip);
+        var catalog = new ItemCatalogStore(temp.Combine("state", "item-catalog.json"));
+        catalog.Import([new("HH_97", "Phân NPK 16-16-8+13S (Bao 50kg)", "Tấn", "kg", ConversionRate: 1000, ConversionOperation: "/"),
+            new("HH_95", "Phân Ure Đạm Phú Mỹ loại 1 (bao)", "Tấn")], temp.Combine("export.xlsx"));
+        // MISA holds 27 with 1000 kg of a urea HH_96 the catalog lacks, and 29; 28 lies between them but was not entered as a stock purchase.
+        ReferenceVoucher Held(string number, DateOnly date, string ureaCode, string ureaUnit, decimal ureaQuantity) => new(true, "NK" + number,
+            SupplierTax, "", number, date, [new("HH_97", "Phân NPK 16-16-8+13S (Bao 50kg)", "Tấn", 2, 13_809_524, 27_619_048, 2),
+                new(ureaCode, "Phân Ure Đạm Phú Mỹ loại 1", ureaUnit, ureaQuantity, 0, 12_666_667, 1)]);
+        var reference = new[] { Held("27", new(2026, 1, 7), "HH_96", "kg", 1000), Held("29", new(2026, 3, 9), "HH_95", "Tấn", 1) };
+
+        var plan = ReferenceCoding.Plan(catalog, imported.Invoices, reference, purchase: true);
+        var coded = temp.Combine("mua-vao_ma_hang_misa.xlsx");
+        var (count, marked) = StockBalanceWorkbook.WriteReference(await new WorkbookReader().ReadAsync(temp.Combine("mua-vao.xlsx"), Token),
+            imported, plan, coded, purchase: true);
+        var result = await new InvoiceWorkbookImporter(new WorkbookReader(), purchase: true).ImportAsync(coded, null, Token);
+
+        Assert.Equal((3, true), (count, marked));
+        Assert.Equal(["HH_96"], plan.NewCodes);
+        Assert.Equal(["28"], plan.Missing.Select(invoice => invoice.Identity.Number));
+        Assert.Equal(["27", "29"], result.Invoices.Select(invoice => invoice.Identity.Number).Order());
+        Assert.Contains(result.Services!, service => service.Number == "28");
+        var first = result.Invoices.Single(invoice => invoice.Identity.Number == "27");
+        Assert.False(first.IsBlocked);
+        // HH_96 goes to the new-code step: no code, the invoice's own unit.
+        Assert.Equal([("HH_97", "Tấn", 2m), ("", "Tấn", 1m)], first.Lines.Select(line => (line.ItemCode, line.Unit, line.Quantity!.Value)));
+        Assert.Equal(["HH_97", "HH_95"], result.Invoices.Single(invoice => invoice.Identity.Number == "29").Lines.Select(line => line.ItemCode));
+    }
+
+    [Fact]
     public async Task GoodsWithASmallServiceShareAreHeldAsMixed()
     {
         var zip = Zip(("a.html", Html("51", 2, 2, Supplier, SupplierTax,

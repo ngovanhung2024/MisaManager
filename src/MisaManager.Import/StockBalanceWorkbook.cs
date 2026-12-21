@@ -23,22 +23,41 @@ public static class StockBalanceWorkbook
     /// values in the note columns. Returns the number of lines given a code.
     /// </summary>
     public static int WriteSales(WorkbookData source, ImportResult imported, StockBalancePlan plan, string path)
+        => WriteLines(source, imported, plan.Sales, path, "bán ra");
+
+    /// <summary>
+    /// Copies the sheet with the codes of the reference MISA data (<see cref="ReferenceCoding"/>) in "Mã hàng"; sales lines its
+    /// vouchers lack are left out. Purchase goods invoices of its period it does not hold get "Dịch vụ" in "Phân loại", so the
+    /// tool leaves them out as MISA did; Marked is false when the sheet has no "Phân loại" column to mark them in.
+    /// </summary>
+    public static (int Coded, bool Marked) WriteReference(WorkbookData source, ImportResult imported, ReferencePlan plan, string path,
+        bool purchase)
+    {
+        var services = purchase ? plan.Missing.Select(invoice => invoice.InvoiceId).ToHashSet(StringComparer.Ordinal) : [];
+        var marked = services.Count == 0 || imported.Invoices.SelectMany(invoice => invoice.Lines).Any(line => line.Cells.ContainsKey("itemNature"));
+        return (WriteLines(source, imported, plan.Lines, path, purchase ? "mua vào" : "bán ra", services), marked);
+    }
+
+    public const string NotInReference = "không có trong dữ liệu MISA mẫu";
+
+    private static int WriteLines(WorkbookData source, ImportResult imported, IReadOnlyList<StockLineAssignment> assignments, string path,
+        string kind, IReadOnlySet<string>? services = null)
     {
         var sheet = source.Sheets.SingleOrDefault(item => item.Name == imported.Source.Worksheet)
             ?? throw new WorkbookImportException("WORKSHEET_NOT_FOUND", $"Không tìm thấy trang tính '{imported.Source.Worksheet}' trong file nguồn.");
         if (!string.Equals(source.Sha256, imported.Source.Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new WorkbookImportException("SOURCE_CHANGED", "File Excel bán ra đã thay đổi sau khi nạp; nạp lại file rồi cân đối lại.");
+            throw new WorkbookImportException("SOURCE_CHANGED", $"File Excel {kind} đã thay đổi sau khi nạp; nạp lại file rồi làm lại.");
         // The copy holds plain values, which would lift these blocks of the importer: the source must be fixed first.
         var unconfirmed = imported.Issues.Concat(imported.Invoices.SelectMany(invoice => invoice.Issues.IsDefault ? [] : invoice.Issues))
             .Where(issue => issue.Code is "FORMULA_UNCONFIRMED" or "CELL_TYPE_INVALID").ToArray();
         if (unconfirmed.Length > 0)
         {
             var cells = unconfirmed.Select(issue => issue.Cell).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
-            throw new WorkbookImportException("SOURCE_CELLS_UNCONFIRMED", "File bán ra có ô công thức hoặc ô lỗi"
+            throw new WorkbookImportException("SOURCE_CELLS_UNCONFIRMED", $"File {kind} có ô công thức hoặc ô lỗi"
                 + (cells.Length > 0 ? $" ({string.Join(", ", cells.Take(5))}{(cells.Length > 5 ? ", …" : "")})" : "")
                 + ": xuất giá trị tĩnh, mở lại file rồi cân đối.");
         }
-        var byLine = plan.Sales.ToDictionary(line => (line.InvoiceId, line.LineId));
+        var byLine = assignments.ToDictionary(line => (line.InvoiceId, line.LineId));
         var lines = imported.Invoices.SelectMany(invoice => invoice.Lines.Select(line => (Line: line,
                 Assignment: byLine.GetValueOrDefault((invoice.InvoiceId, line.LineId)))))
             .Where(entry => entry.Assignment is not null && entry.Line.Cells.ContainsKey("name"))
@@ -51,6 +70,14 @@ public static class StockBalanceWorkbook
         var codeColumn = Column("itemCode") ?? ++last;
         var notes = Enumerable.Range(last + 1, NoteHeaders.Length).ToArray();
         var (name, unit, quantity, price) = (Column("name"), Column("unit"), Column("quantity"), Column("unitPrice"));
+        var nature = Column("itemNature");
+        // "Lý do phân loại" is written by the purchase archive export but is not an importer field.
+        var reason = sheet.Rows.FirstOrDefault(row => row.Number == imported.Source.FirstRow)?.Cells.Values
+            .FirstOrDefault(cell => TextKey.Compact(cell.ParsedValue) == TextKey.Compact("Lý do phân loại"))?.Column;
+        var serviceRows = services is { Count: > 0 } && nature is not null
+            ? imported.Invoices.Where(invoice => services.Contains(invoice.InvoiceId)).SelectMany(invoice => invoice.Lines)
+                .SelectMany(line => line.Cells.Values.Select(cell => cell.Row)).ToHashSet()
+            : [];
         var written = 0;
         var rows = sheet.Rows.Where(row => row.Number == imported.Source.FirstRow || !skippedRows.Contains(row.Number)).Select(row =>
         {
@@ -59,6 +86,11 @@ public static class StockBalanceWorkbook
             {
                 cells[codeColumn] = CodeHeader;
                 for (var index = 0; index < notes.Length; index++) cells[notes[index]] = NoteHeaders[index];
+            }
+            else if (serviceRows.Contains(row.Number))
+            {
+                cells[nature!.Value] = ItemNatures.ServiceLabel;
+                if (reason is { } reasonColumn) cells[reasonColumn] = NotInReference;
             }
             else if (lines.TryGetValue(row.Number, out var entry))
             {
@@ -115,12 +147,15 @@ public static class StockBalanceWorkbook
         ]);
     }
 
-    public static string Note(StockLineAssignment line) => line.NewItem && line.Kind is not StockAllocationKind.Shortage
+    public static string Note(StockLineAssignment line) => line.NewItem && line.Kind is StockAllocationKind.Reference
+        ? $"Mã {line.Code} của dữ liệu MISA mẫu chưa có trong danh mục: để trống mã, tool tạo mã mới cho '{line.Name}'"
+        : line.NewItem && line.Kind is not StockAllocationKind.Shortage
         ? $"Hàng mua vào chưa có mã: dùng tồn {line.Code} '{line.Name}' (mã tool tạo khi nhập mua vào)"
         : line.Kind switch
     {
         StockAllocationKind.Matched => "Giữ mã theo tên",
         StockAllocationKind.Fixed => "Mã ghi sẵn trong Excel",
+        StockAllocationKind.Reference => line.Converted ? $"Theo dữ liệu MISA mẫu: {line.Code}, nhập {line.Unit}" : $"Theo dữ liệu MISA mẫu: {line.Code}",
         StockAllocationKind.Family => $"Cùng mặt hàng: dùng tồn của {line.Code} (thay {line.MatchedCode ?? "mã mới"})",
         StockAllocationKind.Similar => $"Tên gần giống: dùng tồn của {line.Code} (thay {line.MatchedCode ?? "mã mới"})",
         StockAllocationKind.Borrowed => $"Âm tạm thời {line.Missing.ToString("0.###", CultureInfo.InvariantCulture)} đến khi nhập mua {line.Code}",

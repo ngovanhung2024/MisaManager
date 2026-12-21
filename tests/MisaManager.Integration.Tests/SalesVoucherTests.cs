@@ -1086,6 +1086,26 @@ public sealed class SalesVoucherTests : UiTest
         Assert.Contains("bấm Có", File.ReadAllText(Path.Combine(misa.Root, "fake-events.log")), StringComparison.Ordinal);
     }, new FakeScenario(TaxRoundingPrompt: true, TaxPromptAsLabel: true, TaxPromptPerRate: true));
 
+    // Lá Việt keeps the invoice's own tax: the 1 đồng prompt is answered "Không", never "Có".
+    [Fact]
+    public Task LaVietAnswersNoToASmallTaxDifference() => WithFakeAsync(async (misa, harness, token) =>
+    {
+        var companies = new CompanyProfileStore(Path.Combine(TempDirectory(misa), "companies"));
+        companies.Select(CompanyProfileStore.LaVietId);
+        harness.Gateway.Companies = companies;
+        var invoice = Invoices.Build(TempDirectory(misa), "1027", Invoices.AV,
+            Invoices.Line(0, "HH_06", "Rồng đỏ 200SL - Chai 100ml", "Chai", 22, 10_000, "5%"),
+            Invoices.Line(1, "HH_07", "Hesman 60WG 18g", "Gói", 38, 16_000, "8%"));
+
+        var result = await harness.RunAsync(invoice, misa, token);
+
+        Assert.True(result.Outcome == "saved", Describe(result));
+        Assert.Equal(invoice.TaxTotal, Assert.Single(misa.State().Vouchers).TaxTotal);
+        var log = File.ReadAllText(Path.Combine(misa.Root, "fake-events.log"));
+        Assert.Contains("Hộp chênh lệch thuế: bấm Không", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hộp chênh lệch thuế: bấm Có", log, StringComparison.Ordinal);
+    }, new FakeScenario(TaxRoundingPrompt: true, TaxPromptAsLabel: true, TaxPromptPerRate: true));
+
     [Fact]
     public Task TaxPromptWithALargeDifferenceIsStillAnsweredNo() => WithFakeAsync(async (misa, harness, token) =>
     {
