@@ -989,7 +989,12 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
                 // unit list only to see that (2–3 s per line) is skipped and the line goes straight to the Tấn unit.
                 var catalogProof = kgLine && Match("T\u1ea5n", nativeUnit, NativeValueKind.Text)
                     ? ItemCatalog?.UnitAbsenceProof(code, line.Unit) : null;
-                if (catalogProof is null) StopPoint();
+                if (catalogProof is null)
+                {
+                    StopPoint();
+                    // Its own step in Hiệu năng: a unit chosen from the list (Kg on a Tấn item) was hidden in ":code".
+                    Entering("line:" + line.LineId + ":unit");
+                }
                 var selected = catalogProof is not null ? null : await Steady(async () => await input.SelectCellOptionAsync(
                     await input.CaptureAsync(token), CellTarget(row, code, "unit"), line.Unit, profile.Culture, token,
                     allowMissing: kgLine), token);
@@ -1333,9 +1338,9 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
     private async Task VerifyFinished(WorkflowContext context, bool save, CancellationToken token)
     {
         // Saving R20 can leave the voucher editor open in a read-only,
-        // saved-invoice state with the Save command disabled. This recovery-only
-        // path reads the sales register as save proof; discard needs only the
-        // editor to disappear.
+        // saved-invoice state with the Save command disabled. Recovery, and a
+        // Save whose editor closed before Bỏ ghi showed, read the sales register
+        // as save proof; discard needs only the editor to disappear.
         if (!save)
         {
             await WaitEditor(context, false, token);
@@ -1430,9 +1435,12 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
         if (afterSave) await input.AnswerTaxpayerStatusPromptAsync(editorHandle, token);
         if (afterSave && await input.AnswerTaxRoundingPromptAsync(editorHandle, AcceptTaxRounding, token) is not null) taxPromptAnswered = true;
         // R20 closes the editor itself only after a successful Save; an unsaved editor never closes silently.
+        // A confirmed Save is final for the runner (the next invoice no longer proves it again), so right after Cất a
+        // close without Bỏ ghi is backed by the register row as well.
         if (!await EditorExistsAsync(window, token))
         {
-            await BindSales(context, token, activate: false);
+            if (afterSave) await VerifyFinished(context, true, token);
+            else await BindSales(context, token, activate: false);
             return;
         }
         var savedEditor = await BindEditor(context, token);
@@ -1459,7 +1467,8 @@ public sealed partial class NativeWorkflowGateway : IWorkflowNativeGateway
             "Chưa thấy nút Bỏ ghi và nút Cất chưa chuyển sang trạng thái đã ghi; không Cất lại.", token, timeoutMilliseconds: 15000);
         if (editorClosed)
         {
-            await BindSales(context, token, activate: false);
+            if (afterSave) await VerifyFinished(context, true, token);
+            else await BindSales(context, token, activate: false);
             return;
         }
         if (taxPromptAnswered)

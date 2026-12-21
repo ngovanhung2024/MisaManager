@@ -804,12 +804,17 @@ public sealed partial class NativeInputService
             // Report 0.2.202, HĐ 18534: an R20 drop-down-list cell (% thuế GTGT) can drop its list on the cell click
             // itself; the arrow click then closed it and no option was ever drawn. The arrow is clicked only while no
             // list is drawn (it toggles the list).
-            for (var attempt = 0; attempt < 4 && registered.Length == 0; attempt++)
+            // A RegisteredOptions search walks every MISA window, and R20 keeps the unit list of every grid row in it, so
+            // it slows down as the voucher grows (Kg lines on Tấn items took 5–11 s, perf report 0.2.266). The click's
+            // own list is awaited with the cheap drawn-popup probe; the full search then runs once before the arrow.
+            for (var attempt = 0; attempt < 4 && !ListDrawnAt(cellBounds, gridWindow); attempt++) Thread.Sleep(50);
+            registered = RegisteredOptions(cellBounds, gridWindow);
+            if (registered.Length == 0 && !ListDrawnAt(cellBounds, gridWindow))
             {
-                if (attempt > 0) Thread.Sleep(50);
-                registered = RegisteredOptions(cellBounds, gridWindow);
+                ClickArrow();
+                // Same cheap probe while the arrow's list opens, so the full search below is not spent on a closed list.
+                for (var wait = 0; wait < 12 && !ListDrawnAt(cellBounds, gridWindow); wait++) Thread.Sleep(50);
             }
-            if (registered.Length == 0 && !ListDrawnAt(cellBounds, gridWindow)) ClickArrow();
             var expectedName = NormalizeOptionName(expected);
             var drawnWithoutItems = false;
             // A slow MISA can open the list after the first polls; keep waiting while nothing is registered yet.

@@ -383,6 +383,9 @@ public sealed class WorkflowRunner(IWorkflowNativeGateway native, IStateStore st
 
     public const string ResolveStaleAction = "resolve_stale";
     private string? resolvedSavedRunId;
+    // Saved and closed by this runner's own Cất in this MISA window (the gateway confirms Save only once the editor is
+    // closed and the save proven); the next invoice need not read the growing sales register to prove it again.
+    private (string RunId, string WindowIdentity)? closedSavedRun;
     private string? staleRunNote;
 
     /// <summary>
@@ -457,6 +460,7 @@ public sealed class WorkflowRunner(IWorkflowNativeGateway native, IStateStore st
             // A saved run of the other module (Bán hàng ↔ Mua hàng) is final in history and its list is not the one open now;
             // proving it would look for the wrong screen ("Mở màn hình Bán hàng…" while on Mua hàng).
             if (previous?.Snapshot.Status == WorkflowStatus.Saved && previous.Snapshot.RunId != resolvedSavedRunId
+                && closedSavedRun != (previous.Snapshot.RunId, windowIdentity)
                 && previous.Invoice.IsPurchase() == invoice.IsPurchase())
             {
                 // Recovery can confirm Save while its read-only editor remains
@@ -825,6 +829,8 @@ public sealed class WorkflowRunner(IWorkflowNativeGateway native, IStateStore st
                 message: "Đã xác minh lại sau Cất (không Cất lại): " + proof.Message);
             lock (gate) context = current;
             await PersistAsync(current, CancellationToken.None);
+            // verify_only proved the register row and closed the editor.
+            closedSavedRun = (current.Snapshot.RunId, current.WindowIdentity);
             return current;
         }
         finally { transitionGate.Release(); }
@@ -1400,6 +1406,7 @@ public sealed class WorkflowRunner(IWorkflowNativeGateway native, IStateStore st
                 ErrorChain = observation.ErrorChain } };
             lock (gate) context = current;
             await PersistAsync(current, CancellationToken.None);
+            if (save && status == WorkflowStatus.Saved) closedSavedRun = (current.Snapshot.RunId, current.WindowIdentity);
             return current;
         }
         finally { transitionGate.Release(); }
