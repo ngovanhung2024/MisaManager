@@ -33,6 +33,17 @@ public sealed class ImportSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ClearOfAModeNeverOpenedDoesNothing()
+    {
+        // Nạp save clears both modes; Lá Việt had never opened Mua hàng, so "import-purchase" did not exist.
+        var store = new ImportSessionStore(temp.Combine("companies", "la-viet", "import-purchase"));
+
+        store.Clear();
+
+        Assert.Null(await store.LoadAsync(Token));
+    }
+
+    [Fact]
     public async Task ClearForgetsTheSavedSession()
     {
         var invoice = InvoiceBuilder.Valid();
