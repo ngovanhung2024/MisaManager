@@ -1606,6 +1606,50 @@ public sealed class SalesVoucherTests : UiTest
         catalog: [new("HH_06", "Rồng đỏ 200SL - Chai 100ml", "Chai"),
             new("HH_97", "Phân NPK 16-16-8+13S+TE Phú Mỹ (Bao 50kg)", "Tấn", "kg")]);
 
+    // Perf report 0.2.266: every Kg line on a Tấn item spent 5–11 s choosing kg, more on later rows, hidden in the code
+    // step. The unit list is now searched once before its arrow and timed as its own step; the lines stay as entered.
+    [Fact]
+    public Task KgLinesOnTonItemsChooseKgAndAreTimedAsTheirOwnStep() => WithFakeAsync(async (misa, harness, token) =>
+    {
+        var invoice = Invoices.Build(TempDirectory(misa), "1266", Invoices.Consumer,
+            Invoices.Line(0, "", "Phân Ure Đạm Phú Mỹ loại 1 (bao)", "Kg", 300, 12_400, "5%"),
+            Invoices.Line(1, "HH_06", "Rồng đỏ 200SL - Chai 100ml", "Chai", 2, 10_000, "5%"),
+            Invoices.Line(2, "", "Phân NPK 16-16-8+13S+TE Phú Mỹ (Bao 50kg)", "kg", 250, 13_600, "5%"));
+
+        var result = await harness.RunAsync(invoice, misa, token);
+
+        Assert.True(result.Outcome == "saved", Describe(result));
+        var voucher = Assert.Single(misa.State().Vouchers);
+        Assert.Equal([("HH_95", "kg", 300m), ("HH_06", "Chai", 2m), ("HH_97", "kg", 250m)],
+            voucher.Lines.Select(line => (line.Code, line.Unit, line.Quantity)));
+        var units = harness.Gateway.Timeline().Steps.Where(step => step.Step.EndsWith(":unit", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, units.Length);
+        Assert.All(units, step => Assert.Equal("ok", step.Outcome));
+        var events = File.ReadAllText(Path.Combine(misa.Root, "fake-events.log"));
+        Assert.DoesNotContain("click on the add row", events, StringComparison.Ordinal);
+    }, new FakeScenario(R20UnitList: true, AdditionalItems: [new("HH_95", "Phân Ure Đạm Phú Mỹ loại 1 (bao)", "Tấn", "5%"),
+            new("HH_97", "Phân NPK 16-16-8+13S+TE Phú Mỹ (Bao 50kg)", "Tấn", "5%")]),
+        catalog: [new("HH_06", "Rồng đỏ 200SL - Chai 100ml", "Chai"), new("HH_95", "Phân Ure Đạm Phú Mỹ loại 1 (bao)", "Tấn", "kg"),
+            new("HH_97", "Phân NPK 16-16-8+13S+TE Phú Mỹ (Bao 50kg)", "Tấn", "kg")]);
+
+    // Perf report 0.2.266: the next invoice no longer reads the sales register to prove the previous Cất, so a save
+    // whose editor closed by itself is proven by the register row before it counts as saved.
+    [Fact]
+    public Task BackToBackInvoicesEachSaveOnceWithTheirRegisterRow() => WithFakeAsync(async (misa, harness, token) =>
+    {
+        var first = Invoices.Build(TempDirectory(misa), "1267", Invoices.Consumer,
+            Invoices.Line(0, "HH_06", "Rồng đỏ 200SL - Chai 100ml", "Chai", 2, 10_000, "5%"));
+        var second = Invoices.Build(TempDirectory(misa), "1268", Invoices.Consumer,
+            Invoices.Line(0, "HH_07", "Hesman 60WG 18g", "Gói", 3, 16_000, "8%"));
+
+        var saved = new[] { await harness.RunAsync(first, misa, token), await harness.RunAsync(second, misa, token) };
+
+        Assert.All(saved, result => Assert.True(result.Outcome == "saved", Describe(result)));
+        Assert.Equal(["1267", "1268"], misa.State().Vouchers.Select(voucher => voucher.InvoiceNumber));
+        var log = File.ReadAllText(Path.Combine(misa.Root, "fake-events.log"));
+        Assert.Equal(2, log.Split('\n').Count(entry => entry.Contains(" Cất (", StringComparison.Ordinal)));
+    });
+
     [Fact]
     public Task MisaBusyRightAfterTheQuantityClickIsAwaitedWithoutDiscardingTheVoucher() => WithFakeAsync(async (misa, harness, token) =>
     {
