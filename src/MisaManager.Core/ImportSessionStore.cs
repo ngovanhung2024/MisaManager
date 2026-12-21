@@ -27,8 +27,9 @@ public sealed class ImportSessionStore(string rootPath)
     /// <summary>Forgets the last imported workbook so nothing is restored on the next start.</summary>
     public void Clear()
     {
-        File.Delete(Path.Combine(store.RootPath, SessionPath));
-        File.Delete(Path.Combine(store.RootPath, CheckedPath));
+        // A mode never opened for this company has no folder yet; File.Delete would throw for it.
+        foreach (var name in new[] { SessionPath, CheckedPath })
+            if (File.Exists(Path.Combine(store.RootPath, name))) File.Delete(Path.Combine(store.RootPath, name));
     }
 
     /// <summary>Null when nothing was saved or the saved session is unreadable (it is then simply not restored).</summary>
