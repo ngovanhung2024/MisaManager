@@ -22,6 +22,8 @@ public sealed partial class AppServices : IAsyncDisposable
     public PostedInvoiceStore PostedPurchases { get; }
     public ItemGroupStore ItemGroups { get; }
     public OpeningStockStore OpeningStock { get; }
+    /// <summary>Vouchers of a finished MISA data file: while loaded, imports take each line's item code from the same invoice there.</summary>
+    public ReferenceVoucherStore ReferenceVouchers { get; }
     public JsonStateStore State { get; }
     public MisaWindowDiscovery Windows { get; } = new();
     private readonly NativeDispatcher nativeOwner = new();
@@ -149,6 +151,7 @@ public sealed partial class AppServices : IAsyncDisposable
         PostedPurchases = LoadPostedInvoices(companyFolder, "posted-purchases.json");
         ItemGroups = LoadItemGroups(companyFolder);
         OpeningStock = LoadOpeningStock(companyFolder);
+        ReferenceVouchers = LoadReferenceVouchers(companyFolder);
         ImportSessions = new(Path.Combine(companyFolder, "import"));
         PurchaseImportSessions = new(Path.Combine(companyFolder, "import-purchase"));
         PurchaseCostSessions = new(Path.Combine(companyFolder, "import-purchase-cost"));
@@ -227,6 +230,17 @@ public sealed partial class AppServices : IAsyncDisposable
         {
             File.Move(path, path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), overwrite: true);
             return new ItemGroupStore(path);
+        }
+    }
+
+    private static ReferenceVoucherStore LoadReferenceVouchers(string folder)
+    {
+        var path = Path.Combine(folder, "reference-vouchers.json");
+        try { return new ReferenceVoucherStore(path); }
+        catch (Exception error) when (error is JsonException or InvalidDataException or NotSupportedException)
+        {
+            File.Move(path, path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), overwrite: true);
+            return new ReferenceVoucherStore(path);
         }
     }
 

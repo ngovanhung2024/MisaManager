@@ -170,7 +170,9 @@ public enum StockAllocationKind
     /// <summary>No catalog code at all: the tool would create one with no stock.</summary>
     Unmatched,
     /// <summary>The sales line is excluded because no compatible code has enough stock at the sale date.</summary>
-    Skipped = 7
+    Skipped = 7,
+    /// <summary>The code (and unit when MISA converted it) of the same line in the reference MISA data file (<see cref="ReferenceCoding"/>).</summary>
+    Reference = 8
 }
 
 /// <param name="MatchedCode">Code chosen from the name alone (what the tool did before balancing).</param>
@@ -398,6 +400,10 @@ public static class StockBalancer
     /// The line entered under <paramref name="item"/>. MISA takes the line's own unit when it is registered on the item and the
     /// tool converts Kg to Tấn itself; any other unit is rewritten to the item's main unit, provided the quantity stays exact.
     /// </summary>
+    /// <summary>Unit, quantity and price to enter <paramref name="line"/> under <paramref name="item"/>; null when not convertible.</summary>
+    internal static (string Unit, decimal Quantity, decimal? UnitPrice)? Entered(InvoiceLine line, ItemCatalogEntry item)
+        => EntryFor(line, item) is { } entry ? (entry.Unit, entry.Quantity, entry.UnitPrice) : null;
+
     private static Entry? EntryFor(InvoiceLine line, ItemCatalogEntry item)
     {
         if (StockUnits.Factor(line.Unit, line.Name, item) is not { } factor || factor <= 0) return null;

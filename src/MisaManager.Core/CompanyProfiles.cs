@@ -43,7 +43,7 @@ public sealed class CompanyProfileStore
     public static IReadOnlyList<string> CompanyFiles { get; } =
     [
         "item-catalog.json", "party-catalog.json", "posted-invoices.json", "posted-purchases.json", "item-groups.json",
-        "opening-stock.json", "mode.txt", "import", "import-purchase"
+        "opening-stock.json", "reference-vouchers.json", "mode.txt", "import", "import-purchase"
     ];
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -135,6 +135,12 @@ public sealed class CompanyProfileStore
             + (owner is null ? "" : $" là công ty {owner.Name}") + $", nhưng tool đang chọn công ty {active.Display}. "
             + "Chọn đúng công ty ở góc trên bên phải rồi nạp lại hóa đơn.";
     }
+
+    /// <summary>
+    /// MISA's Cất prompt "Tổng tiền thuế GTGT … chênh lệch &lt;d&gt;. Bạn có muốn chương trình tự điều chỉnh … không?": Lá Việt
+    /// always answers "Không" and keeps the invoice's own tax; other companies accept a rounding of up to 2 đồng.
+    /// </summary>
+    public static bool AcceptsTaxRounding(CompanyProfile? company) => company?.Id != LaVietId;
 
     // A branch MST (3301661802-001) belongs to the company.
     private static string Head(string? taxCode) => PartyCatalogStore.TaxKey(taxCode) is { Length: > 10 } key ? key[..10] : PartyCatalogStore.TaxKey(taxCode);

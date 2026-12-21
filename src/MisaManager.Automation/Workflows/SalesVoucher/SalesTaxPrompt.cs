@@ -17,13 +17,13 @@ public sealed partial class NativeInputService
     private static readonly string[] YesCaptions = ["&Yes", "Yes", "&Có", "Có"];
 
     /// <summary>
-    /// Answers MISA's tax-difference prompt: "Có" when every "chênh lệch &lt;d&gt;" is at most 2 đồng (MISA moves it into
-    /// line 1; the user accepts that rounding), otherwise "Không" so the source tax is kept. The saved totals are read
-    /// back afterwards either way. Returns the prompt text and answer, or null when no such prompt is open.
+    /// Answers MISA's tax-difference prompt: with <paramref name="acceptRounding"/> "Có" when every "chênh lệch &lt;d&gt;" is at
+    /// most 2 đồng (MISA moves it into line 1), otherwise "Không" so the source tax is kept (always for Lá Việt). The saved
+    /// totals are read back afterwards either way. Returns the prompt text and answer, or null when no such prompt is open.
     /// </summary>
-    public Task<TaxPromptAnswer?> AnswerTaxRoundingPromptAsync(nint editorHandle, CancellationToken token)
-        => AnswerSaveQuestionAsync(editorHandle, NativeComparison.IsTaxPrompt, NativeComparison.TaxPromptAcceptable,
-            "chênh lệch tiền thuế", token);
+    public Task<TaxPromptAnswer?> AnswerTaxRoundingPromptAsync(nint editorHandle, bool acceptRounding, CancellationToken token)
+        => AnswerSaveQuestionAsync(editorHandle, NativeComparison.IsTaxPrompt,
+            acceptRounding ? NativeComparison.TaxPromptAcceptable : _ => false, "chênh lệch tiền thuế", token);
 
     /// <summary>
     /// Answers "Có" to MISA's Cất warning that the buyer's MST may have stopped operating ("... kiểm tra lại tình trạng hoạt
