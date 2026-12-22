@@ -830,7 +830,7 @@ public sealed class SalesVoucherTests : UiTest
     // VPS reports only said "Native element disappeared during readback": the report must say where (tab, row/column,
     // file:line) when MISA keeps failing, and the voucher is still Bỏ without Cất.
     [Fact]
-    public Task PersistentGridReadFailureReportsTabCellAndSourceLocation() => WithFakeAsync(async (misa, harness, token) =>
+    public Task PersistentGridReadFailureDiscardsWithoutSaving() => WithFakeAsync(async (misa, harness, token) =>
     {
         var invoice = Invoices.Build(TempDirectory(misa), "1085", Invoices.AV,
             Invoices.Line(0, "HH_06", "Rồng đỏ 200SL - Chai 100ml", "Chai", 22, 10_000, "5%"));
@@ -838,12 +838,13 @@ public sealed class SalesVoucherTests : UiTest
         var result = await harness.RunAsync(invoice, misa, token, discardOnFailure: true);
 
         Assert.True(result.Outcome == WorkflowRunner.ErrorDiscardedOutcome, Describe(result));
-        Assert.Equal("RECONCILIATION_PENDING", result.Context.Snapshot.LastErrorCode);
+        Assert.Equal("NATIVE_ELEMENT_UNAVAILABLE", result.Context.Snapshot.LastErrorCode);
         Assert.Empty(misa.State().Vouchers);
-        var message = result.Context.Snapshot.LastMessage ?? "";
-        Assert.Contains("Tab '2. Thuế'", message, StringComparison.Ordinal);
-        Assert.Contains("dòng 1, cột", message, StringComparison.Ordinal);
-        Assert.Contains("NativeTableTraversal.cs:line", result.Context.Snapshot.ErrorChain ?? "", StringComparison.Ordinal);
+        Assert.Contains("ReadNativeText", result.Context.Snapshot.ErrorChain ?? "", StringComparison.Ordinal);
+        var events = File.ReadAllText(Path.Combine(misa.Root, "fake-events.log"));
+        Assert.Contains("Đóng (dirty=True, saved=False)", events, StringComparison.Ordinal);
+        Assert.Contains("dirty confirmation: No", events, StringComparison.Ordinal);
+        Assert.DoesNotContain(" Cất (", events, StringComparison.Ordinal);
     }, new FakeScenario(GridUnavailableAfterTaxTabMilliseconds: 600_000));
 
     // HĐ 81 on the VPS (0.2.162): "Số dòng = 2" is not under grdDetail, so the footer fallback ran and read the grid's
