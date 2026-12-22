@@ -1647,7 +1647,7 @@ public sealed partial class NativeInputService
         }
     }
 
-    private const int BusyProbeMilliseconds = 20000;
+    private const int BusyProbeMilliseconds = 10000;
 
     private static bool IsUiaTimeout(Exception error)
         => error is TimeoutException || error is COMException { HResult: unchecked((int)0x80131505) };

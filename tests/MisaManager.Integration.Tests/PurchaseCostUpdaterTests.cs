@@ -19,6 +19,36 @@ public sealed class PurchaseCostUpdaterTests : UiTest
     }
 
     [Fact]
+    public async Task DispatcherWaitsForAnAbandonedCallBeforeTheNextFreshRead()
+    {
+        using var dispatcher = new NativeDispatcher();
+        using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var started = new ManualResetEventSlim();
+        var inputCount = 0;
+#pragma warning disable xUnit1051 // This token must be canceled by the test to simulate an interrupted in-flight call.
+        var first = dispatcher.RunAsync(() =>
+        {
+            Interlocked.Increment(ref inputCount);
+            started.Set();
+            Thread.Sleep(400);
+            return true;
+        }, interrupted.Token, maySendInput: true);
+#pragma warning restore xUnit1051
+
+        Assert.True(started.Wait(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
+        interrupted.Cancel();
+        var error = await Assert.ThrowsAsync<AutomationException>(() => first);
+        Assert.Equal("NATIVE_CALL_INTERRUPTED", error.Code);
+        Assert.True(error.InputMayHaveBeenSent);
+
+        var read = await dispatcher.RunAsync(() => true, TestContext.Current.CancellationToken);
+
+        Assert.True(read);
+        Assert.Equal(1, inputCount);
+        Assert.False(dispatcher.Metrics.Unavailable);
+    }
+
+    [Fact]
     public Task PurchaseSaveWaitsWhenMisaIsBusy()
     {
         var existing = new FakeVoucher("MH00228", "14383", "C26MPD", "NCC_PBH", Invoices.Supplier.Name,

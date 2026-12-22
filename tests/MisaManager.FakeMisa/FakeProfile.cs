@@ -28,14 +28,18 @@ public sealed class FakeProfile
 
     /// <summary>AutomationId of an element, or "" when the profile selects it by caption.</summary>
     public string Id(string screen, string element)
-        => screens.GetProperty(screen).GetProperty("elements").GetProperty(element).TryGetProperty("automationId", out var id)
-            ? id.GetString() ?? "" : "";
+        => screens.GetProperty(screen).GetProperty("elements").TryGetProperty(element, out var definition)
+            && definition.TryGetProperty("automationId", out var id) ? id.GetString() ?? "" : "";
 
     public string Caption(string screen, string element)
         => screens.GetProperty(screen).GetProperty("elements").GetProperty(element).TryGetProperty("name", out var name)
             ? name.GetString() ?? "" : "";
 
     public string Tab(string screen, string tab) => screens.GetProperty(screen).GetProperty("tabs").GetProperty(tab).GetString()!;
+
+    public string? OptionalTab(string screen, string tab)
+        => screens.GetProperty(screen).TryGetProperty("tabs", out var tabs) && tabs.TryGetProperty(tab, out var value)
+            ? value.GetString() : null;
 
     public string GridId(string screen, string grid) => screens.GetProperty(screen).GetProperty("grids").GetProperty(grid).GetProperty("automationId").GetString()!;
 

@@ -7,6 +7,11 @@ namespace MisaManager.Automation;
 // COM objects are owned, used and released on one bounded MTA queue.
 public sealed class NativeDispatcher : IDisposable
 {
+    // Table reads have their own settle window (up to 60 s); don't abort one native pass before it expires.
+    private static readonly TimeSpan ReadCallTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan InputCallTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan OwnerRecoveryTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan OwnerPollInterval = TimeSpan.FromMilliseconds(50);
     private readonly BlockingCollection<Action> queue = new(32);
     private readonly Thread thread;
     private readonly object startGate = new();
@@ -40,7 +45,8 @@ public sealed class NativeDispatcher : IDisposable
     public async Task<T> RunAsync<T>(Func<T> action, CancellationToken token = default, bool maySendInput = false)
     {
         token.ThrowIfCancellationRequested();
-        if (Volatile.Read(ref unavailable) != 0 || Volatile.Read(ref stopping) != 0)
+        await WaitForAvailabilityAsync(token);
+        if (Volatile.Read(ref stopping) != 0)
             throw new AutomationException("NATIVE_OWNER_UNAVAILABLE", "MISA chưa trả lời thao tác trước đó; chờ MISA hết bận rồi thử lại.");
         var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = 0;
@@ -93,11 +99,9 @@ public sealed class NativeDispatcher : IDisposable
         Interlocked.Increment(ref operations);
         try
         {
-            // Grid writes and provider recreation can take longer than the
-            // per-call default while MISA remains responsive. Keep the
-            // cancellation/uncertainty semantics, but allow enough time for
-            // the native provider to finish a single bounded operation.
-            var value = await completion.Task.WaitAsync(TimeSpan.FromSeconds(90), token);
+            // Native calls normally finish in under a second. Bound a stalled
+            // provider quickly; an in-flight input remains uncertain and is never replayed.
+            var value = await completion.Task.WaitAsync(maySendInput ? InputCallTimeout : ReadCallTimeout, token);
             var elapsed = ElapsedMilliseconds(startedAt);
             Interlocked.Increment(ref completed);
             Interlocked.Exchange(ref lastMilliseconds, elapsed);
@@ -130,6 +134,18 @@ public sealed class NativeDispatcher : IDisposable
             _ = completion.Task.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
             throw new AutomationException("NATIVE_CALL_INTERRUPTED", "Native call bị gián đoạn; không chạy lại input trước khi đọc và xử lý trạng thái.",
                 maySendInput && Volatile.Read(ref started) != 0, error);
+        }
+    }
+
+    private async Task WaitForAvailabilityAsync(CancellationToken token)
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (Volatile.Read(ref unavailable) != 0)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref stopping) != 0 || ElapsedMilliseconds(started) >= OwnerRecoveryTimeout.TotalMilliseconds)
+                throw new AutomationException("NATIVE_OWNER_UNAVAILABLE", "MISA vẫn chưa trả lời thao tác trước đó; kiểm tra MISA rồi thử lại.");
+            await Task.Delay(OwnerPollInterval, token);
         }
     }
 

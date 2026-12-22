@@ -202,7 +202,10 @@ public sealed class VoucherWindow : Window, IGridSource
         DockPanel.SetDock(totals, Dock.Bottom);
         root.Children.Add(totals);
 
-        foreach (var caption in new[] { profile.Tab(screen, "items"), profile.Tab(screen, "tax"), "3. Giá vốn", profile.Tab(screen, "statistics"), "5. Khác" })
+        var detailCaptions = new List<string> { profile.Tab(screen, "items"), profile.Tab(screen, "tax") };
+        if (profile.OptionalTab(screen, "statistics") is { } statistics) detailCaptions.Add(statistics);
+        detailCaptions.AddRange(["3. Giá vốn", "5. Khác"]);
+        foreach (var caption in detailCaptions)
             detailTabs.Items.Add(new TabItem { Header = caption });
         detailTabs.SelectedIndex = 0;
         detailTabs.SelectionChanged += (_, e) => { if (e.Source == detailTabs) OnDetailTabChanged(); };
@@ -1022,6 +1025,7 @@ public sealed class VoucherWindow : Window, IGridSource
             var answer = MessageBox.Show(this, "Dữ liệu đã bị thay đổi. Bạn có muốn cất không?", Prompt,
                 MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel) return;
+            if (answer == MessageBoxResult.No) FakeLog.Write("dirty confirmation: No; bỏ thay đổi");
             if (answer == MessageBoxResult.Yes)
             {
                 Save();
